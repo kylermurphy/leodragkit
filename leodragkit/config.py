@@ -34,6 +34,7 @@ class DataDirectories:
     tles: Path  # TLE history downloaded from Space-Track
     spice_kernels: Path  # NAIF SPICE kernels, such as the leap-second kernel for time scales
     orekit_data: Path | None  # an Orekit data folder; None: the orekit-data pip package
+    ucar_spire: Path  # UCAR's daily Spire orbit archives (leoOrb), kept as downloaded
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def load_main_config(path: str | Path | None = None) -> MainConfig:
     spice_kernels = _require_absolute(
         raw_directories["spice_kernels"], "data_directories.spice_kernels", config_path
     )
+    ucar_spire = _require_absolute(raw_directories["ucar_spire"], "data_directories.ucar_spire", config_path)
     orekit_data = None  # null in the file: Orekit data comes from the orekit-data pip package
     if raw_directories["orekit_data"] is not None:
         orekit_data = _require_absolute(
@@ -111,6 +113,7 @@ def load_main_config(path: str | Path | None = None) -> MainConfig:
         "data_directories.geometry": geometry,
         "data_directories.tles": tles,
         "data_directories.spice_kernels": spice_kernels,
+        "data_directories.ucar_spire": ucar_spire,
     }
     for key, path in creatable.items():
         if path.exists() and not path.is_dir():
@@ -127,7 +130,11 @@ def load_main_config(path: str | Path | None = None) -> MainConfig:
     return MainConfig(
         output_directory=output_directory,
         data_directories=DataDirectories(
-            geometry=geometry, tles=tles, spice_kernels=spice_kernels, orekit_data=orekit_data
+            geometry=geometry,
+            tles=tles,
+            spice_kernels=spice_kernels,
+            orekit_data=orekit_data,
+            ucar_spire=ucar_spire,
         ),
         source_file=config_path.resolve(),
     )
@@ -170,6 +177,7 @@ def create_main_config(
             "tles": (data_root_path / "tles").as_posix(),
             "spice_kernels": (data_root_path / "spice_kernels").as_posix(),
             "orekit_data": None,
+            "ucar_spire": (data_root_path / "ucar_spire").as_posix(),
         },
     }
     # 3. Write it, creating the parent folder (~/.leodragkit/) if needed.

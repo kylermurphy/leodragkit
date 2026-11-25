@@ -27,6 +27,7 @@ def write_main_config(tmp_path: Path, **changes) -> Path:
             "tles": str(tmp_path / "data" / "tles"),
             "spice_kernels": str(tmp_path / "data" / "spice_kernels"),
             "orekit_data": None,
+            "ucar_spire": str(tmp_path / "data" / "ucar_spire"),
         },
     }
     for key, value in changes.items():
@@ -44,7 +45,7 @@ def write_main_config(tmp_path: Path, **changes) -> Path:
 
 
 def test_load_main_config_reads_every_directory(tmp_path):
-    for name in ("outputs", "data/geometry", "data/tles", "data/spice_kernels"):
+    for name in ("outputs", "data/geometry", "data/tles", "data/spice_kernels", "data/ucar_spire"):
         (tmp_path / name).mkdir(parents=True)
     main_config = load_main_config(write_main_config(tmp_path))
     assert main_config.output_directory == tmp_path / "outputs"
@@ -52,14 +53,15 @@ def test_load_main_config_reads_every_directory(tmp_path):
     assert main_config.data_directories.tles == tmp_path / "data" / "tles"
     assert main_config.data_directories.spice_kernels == tmp_path / "data" / "spice_kernels"
     assert main_config.data_directories.orekit_data is None  # null: the orekit-data pip package
+    assert main_config.data_directories.ucar_spire == tmp_path / "data" / "ucar_spire"
     assert main_config.source_file == (tmp_path / "main_config.yaml").resolve()
 
 
 def test_missing_directories_are_created_with_a_warning_each(tmp_path):
     with pytest.warns(UserWarning, match="Created the") as warnings_raised:
         main_config = load_main_config(write_main_config(tmp_path))
-    assert len(warnings_raised) == 4  # output_directory, geometry, tles, spice_kernels; orekit_data is null
-    assert "'data_directories.spice_kernels'" in str(warnings_raised[-1].message)
+    assert len(warnings_raised) == 5  # output, geometry, tles, spice_kernels, ucar_spire; orekit_data is null
+    assert "'data_directories.ucar_spire'" in str(warnings_raised[-1].message)
     assert main_config.data_directories.tles.is_dir() and main_config.output_directory.is_dir()
 
 
@@ -151,6 +153,7 @@ def test_create_main_config_writes_a_file_that_loads_back(tmp_path):
             tles=tmp_path / "data" / "tles",
             spice_kernels=tmp_path / "data" / "spice_kernels",
             orekit_data=None,
+            ucar_spire=tmp_path / "data" / "ucar_spire",
         ),
         source_file=config_path.resolve(),
     )
@@ -176,3 +179,8 @@ def test_example_file_has_exactly_the_keys_the_code_reads():
 def test_a_config_written_before_spice_kernels_existed_says_what_to_add(tmp_path):
     with pytest.raises(ConfigError, match="missing \\['spice_kernels'\\].*older version"):
         load_main_config(write_main_config(tmp_path, data_directories={"spice_kernels": ...}))
+
+
+def test_a_config_written_before_ucar_spire_existed_says_what_to_add(tmp_path):
+    with pytest.raises(ConfigError, match="missing \\['ucar_spire'\\].*older version"):
+        load_main_config(write_main_config(tmp_path, data_directories={"ucar_spire": ...}))
