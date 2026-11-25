@@ -6,6 +6,9 @@ functions work on ``io``'s record types, whatever the file format, and keep one 
 
 - **Orbits** (``merge_satellite_states``): from the file in which the epoch lies **furthest from either end**
   of that file's span. Orbit determination by a Kalman filter is least reliable near the ends of its arc.
+  The rule applies to instants, not only to identical epochs: a file's value is set aside wherever another
+  file covers that instant more centrally, so files sampled on offset grids (UCAR's hourly fits, at :44 and
+  :20 s past the minute) give contiguous blocks instead of interleaving.
 - **Attitude** (``merge_attitude_records``): an **observed** value beats a repeated or default one; between
   two of the same kind, the first file in the list wins.
 
@@ -26,6 +29,10 @@ from scipy.spatial.transform import Rotation
 from leodragkit.io.records import OBSERVED, AttitudeRecords, SatelliteStates, source_names
 from leodragkit.io.repeated_warnings import warn_every_time
 from leodragkit.time_scales import Epochs
+
+# A file covers the instants between two consecutive epochs no more than this many times its usual (median)
+# step apart; a longer step is a gap, so the file does not set aside another file's values inside it.
+COVERAGE_STEP_FACTOR = 1.5
 
 
 class RecordsMergedWarning(UserWarning):
@@ -51,9 +58,14 @@ class OverlapDifference:
 def merge_satellite_states(states_list: Sequence[SatelliteStates]) -> SatelliteStates:
     """One ``SatelliteStates`` from several of the same satellite, with one value per epoch.
 
-    Where files overlap, each epoch's position and velocity come from the file in which it lies furthest from
-    either end of that file's span (ties: the earlier file in the list). One ``RecordsMergedWarning`` names
-    the overlaps and the largest differences there (``overlap_differences``).
+    Where files overlap, each instant's position and velocity come from the file in which it lies furthest
+    from either end of that file's span (ties: the earlier file in the list). A row is set aside when another
+    file covers its instant more centrally, even if that file has no epoch exactly there, so files on offset
+    time grids give contiguous blocks rather than interleaved values. A file covers an instant on one of its
+    epochs, or between two consecutive epochs no more than ``COVERAGE_STEP_FACTOR`` times its median step
+    apart (so a gap in one file never removes another file's values). Files on one time grid give the same
+    result as choosing among identical epochs. One ``RecordsMergedWarning`` names the overlaps and the largest
+    differences there (``overlap_differences``).
 
     Raises
     ------
@@ -71,11 +83,11 @@ def merge_satellite_states(states_list: Sequence[SatelliteStates]) -> SatelliteS
     if len(states_list) == 1:
         return states_list[0]
 
-    # 2. Every row of every file, with how central its epoch is within its file.
-    rows = _rows_by_centrality(states_list)
+    # 2. The rows no other file covers more centrally, in time order.
+    chosen = _rows_kept_by_centrality(states_list)
+    epochs = _epochs_of_rows(states_list, chosen)
 
     # 3. The chosen rows, then everything carried over.
-    epochs, chosen = _chosen_epochs(states_list, rows)
     merged = SatelliteStates(
         epochs=epochs,
         positions_m=np.concatenate([states.positions_m for states in states_list])[chosen],
@@ -88,7 +100,12 @@ def merge_satellite_states(states_list: Sequence[SatelliteStates]) -> SatelliteS
         dropped_records=tuple(item for states in states_list for item in states.dropped_records),
         input_records=tuple(item for states in states_list for item in states.input_records),
     )
-    _warn_about_overlaps(states_list, merged, overlap_differences(states_list))
+    _warn_about_overlaps(
+        states_list,
+        merged,
+        overlap_differences(states_list),
+        _rows_set_aside_between_epochs(states_list, chosen),
+    )
     return merged
 
 
@@ -204,13 +221,58 @@ def read_spire_attitude_files(paths: Sequence[str | Path], kernel) -> AttitudeRe
     return merge_attitude_records([read_spire_attitude_file(path, kernel) for path in paths])
 
 
-def _rows_by_centrality(states_list: list[SatelliteStates]) -> np.ndarray:
-    """For every row of every file: its distance (ns) to the nearer end of its own file's span."""
-    distances = []
-    for states in states_list:
-        times = states.epochs.gps.astype(np.int64)
-        distances.append(np.minimum(times - times[0], times[-1] - times))
-    return np.concatenate(distances)
+def _rows_kept_by_centrality(states_list: list[SatelliteStates]) -> np.ndarray:
+    """Indices into every file's rows (concatenated in list order) of the rows to keep, sorted by GPS time.
+
+    A row at time t in file f is set aside if another file g covers t (``_is_covered_by``) and is more central
+    there, d_g(t) > d_f(t), or as central and earlier in the list; d is the distance from t to the nearer end
+    of a file's span.
+    """
+    # 1. Every file's epochs as integer nanoseconds.
+    times_by_file = [states.epochs.gps.astype(np.int64) for states in states_list]
+
+    # 2. For each file, compare every row with every other file at that instant.
+    keep_by_file = []
+    for file_index, times in enumerate(times_by_file):
+        own_centrality = np.minimum(times - times[0], times[-1] - times)
+        keep = np.ones(len(times), dtype=bool)
+        for other_index, other_times in enumerate(times_by_file):
+            if other_index == file_index:
+                continue
+            other_centrality = np.minimum(times - other_times[0], other_times[-1] - times)
+            is_more_central = (other_centrality > own_centrality) | (
+                (other_centrality == own_centrality) & (other_index < file_index)
+            )
+            keep &= ~(_is_covered_by(other_times, times) & is_more_central)
+        keep_by_file.append(keep)
+
+    # 3. The kept rows in time order (no two share an epoch: a tie always goes to one file).
+    rows = np.flatnonzero(np.concatenate(keep_by_file))
+    return rows[np.argsort(np.concatenate(times_by_file)[rows], kind="stable")]
+
+
+def _is_covered_by(file_times: np.ndarray, times: np.ndarray) -> np.ndarray:
+    """Whether each time (ns) is covered by a file's epochs (ns, increasing): equal to one of them, or between
+    two consecutive ones no more than ``COVERAGE_STEP_FACTOR`` times the file's median step apart."""
+    # 1. The first epoch at or after each time; on an epoch is covered.
+    after = np.searchsorted(file_times, times, side="left")
+    is_on_epoch = file_times[np.minimum(after, len(file_times) - 1)] == times
+    if len(file_times) == 1:
+        return is_on_epoch
+
+    # 2. Between two epochs: covered if that step is not a gap.
+    is_inside = (after > 0) & (after < len(file_times))
+    step = np.zeros(len(times), dtype=np.int64)
+    step[is_inside] = file_times[after[is_inside]] - file_times[after[is_inside] - 1]
+    longest_step = COVERAGE_STEP_FACTOR * np.median(np.diff(file_times))
+    return is_on_epoch | (is_inside & (step <= longest_step))
+
+
+def _rows_set_aside_between_epochs(states_list: list[SatelliteStates], chosen: np.ndarray) -> int:
+    """How many rows were set aside at instants no kept row has exactly (files on offset grids)."""
+    gps = np.concatenate([states.epochs.gps for states in states_list])
+    set_aside = np.setdiff1d(np.arange(len(gps)), chosen)
+    return int(np.sum(~np.isin(gps[set_aside], gps[chosen])))
 
 
 def _chosen_epochs(records_list, scores: np.ndarray) -> tuple[Epochs, np.ndarray]:
@@ -221,20 +283,27 @@ def _chosen_epochs(records_list, scores: np.ndarray) -> tuple[Epochs, np.ndarray
     order = np.lexsort((file_index, -scores, gps))  # by time, then best score, then earlier file
     _, first_of_each = np.unique(gps[order], return_index=True)
     chosen = order[first_of_each]
-    epochs = Epochs(
-        utc=np.concatenate([records.epochs.utc for records in records_list])[chosen],
-        gps=gps[chosen],
-        et_s=np.concatenate([records.epochs.et_s for records in records_list])[chosen],
+    return _epochs_of_rows(records_list, chosen), chosen
+
+
+def _epochs_of_rows(records_list, rows: np.ndarray) -> Epochs:
+    """The Epochs of some rows of the records (concatenated in list order), carried over, never recomputed."""
+    return Epochs(
+        utc=np.concatenate([records.epochs.utc for records in records_list])[rows],
+        gps=np.concatenate([records.epochs.gps for records in records_list])[rows],
+        et_s=np.concatenate([records.epochs.et_s for records in records_list])[rows],
         leap_second_kernel=records_list[0].epochs.leap_second_kernel,
     )
-    return epochs, chosen
 
 
-def _warn_about_overlaps(records_list, merged, differences: list[OverlapDifference]) -> None:
-    """One RecordsMergedWarning, if any epoch appeared in more than one file."""
+def _warn_about_overlaps(
+    records_list, merged, differences: list[OverlapDifference], set_aside_between_epochs: int = 0
+) -> None:
+    """One RecordsMergedWarning, if any epoch appeared in more than one file, or rows were set aside between
+    another file's epochs (orbits on offset grids)."""
     total = sum(len(records) for records in records_list)
-    repeated = total - len(merged)
-    if repeated == 0:
+    repeated = total - len(merged) - set_aside_between_epochs
+    if repeated == 0 and set_aside_between_epochs == 0:
         return
     kept = (
         "the value from the file where each lies furthest from the ends"
@@ -245,8 +314,11 @@ def _warn_about_overlaps(records_list, merged, differences: list[OverlapDifferen
         f"{item.quantity} up to {item.maximum:.3g} {item.unit} (median {item.median:.3g})"
         for item in differences
     )
+    resolved = [f"{repeated} repeated epochs resolved"] if repeated else []
+    if set_aside_between_epochs:
+        resolved.append(f"{set_aside_between_epochs} values set aside between another file's epochs")
     warn_every_time(
-        f"{len(records_list)} files merged into {len(merged)} epochs; {repeated} repeated epochs resolved, "
+        f"{len(records_list)} files merged into {len(merged)} epochs; {' and '.join(resolved)}, "
         f"keeping {kept}. Differences in overlaps: {largest or 'none compared'}.",
         RecordsMergedWarning,
         caller_depth=2,

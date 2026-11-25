@@ -1,7 +1,8 @@
 """Tests for merging records from several files (task I3).
 
 Records are built by the tests. Orbits: two overlapping spans whose positions differ by a known offset, so
-the value kept at each overlapping epoch shows which file it came from. Attitude: an epoch repeated in one
+the value kept at each overlapping epoch shows which file it came from; also on offset time grids and with a
+gap. Attitude: an epoch repeated in one
 file and observed in the other, and two observed values that differ by a known angle.
 
 Run: ``pytest tests/io/test_merging.py``
@@ -45,6 +46,26 @@ def states_over(tmp_path, kernel, first, last, shift_m=0.0, name="a.sp3", satell
         frames_as_written=(written,),
         satellite_id=satellite,
         dropped_records=((name, 99),),
+        input_records=(input_record_for(source),),
+    )
+
+
+def states_at(tmp_path, kernel, seconds_from_start, shift_m=0.0, name="a.sp3"):
+    """Like states_over, at any list of whole seconds (for files on offset time grids, or with gaps)."""
+    times_s = np.asarray(seconds_from_start)
+    source = tmp_path / name
+    source.write_bytes(name.encode())
+    positions = np.column_stack(
+        [np.full(len(times_s), 6.67e6 + shift_m), times_s * 7.8e3, np.zeros(len(times_s))]
+    )
+    return SatelliteStates(
+        epochs=epochs_from_gps(START + (times_s * 1e9).astype("timedelta64[ns]"), kernel),
+        positions_m=positions,
+        velocities_m_per_s=np.tile([0.0, 7.8e3, 0.0], (len(times_s), 1)),
+        frame="ITRF",
+        frames_as_written=("IGS08",),
+        satellite_id="134",
+        dropped_records=(),
         input_records=(input_record_for(source),),
     )
 
@@ -108,6 +129,43 @@ def test_files_that_do_not_overlap_are_joined_without_a_warning(tmp_path, leap_s
     with warnings.catch_warnings():
         warnings.simplefilter("error", RecordsMergedWarning)
         assert len(merge_satellite_states([second, first])) == 22  # sorted by time, whatever the list order
+
+
+def test_files_on_offset_grids_give_contiguous_blocks_not_interleaved_values(tmp_path, leap_second_kernel):
+    # File a every 2 s from 0 to 20 s; file b (shifted 1 m) every 2 s from 11 to 31 s, so no epoch is shared.
+    # a is the more central file before 15.5 s (20 - t > t - 11), b after it: a keeps 0–14 s, b keeps 17–31 s.
+    first = states_at(tmp_path, leap_second_kernel, np.arange(0, 21, 2), name="a.sp3")
+    second = states_at(tmp_path, leap_second_kernel, np.arange(11, 32, 2), shift_m=1.0, name="b.sp3")
+    merged = merged_quietly(merge_satellite_states, [first, second])
+    merged_s = (merged.epochs.gps - START) / np.timedelta64(1, "s")
+    from_b = merged.positions_m[:, 0] == 6.67e6 + 1.0
+    np.testing.assert_array_equal(merged_s[~from_b], np.arange(0, 15, 2))
+    np.testing.assert_array_equal(merged_s[from_b], np.arange(17, 32, 2))
+    assert np.all(np.diff(from_b.astype(int)) >= 0)  # one switch from a to b, never back
+
+
+def test_a_gap_in_one_file_does_not_remove_another_files_values(tmp_path, leap_second_kernel):
+    # File b spans 5–40 s but has no epochs from 9 to 18 s; inside that gap file a's values stay, even where
+    # b's span would make b the more central file (at 15 s: 10 s from b's start, 5 s from a's end).
+    first = states_over(tmp_path, leap_second_kernel, 0, 20, name="a.sp3")
+    second_s = np.concatenate([np.arange(5, 9), np.arange(19, 41)])
+    second = states_at(tmp_path, leap_second_kernel, second_s, shift_m=1.0, name="b.sp3")
+    merged = merged_quietly(merge_satellite_states, [first, second])
+    assert len(merged) == 41  # every second from 0 to 40
+    from_b = merged.positions_m[:, 0] == 6.67e6 + 1.0
+    np.testing.assert_array_equal(np.flatnonzero(from_b), np.arange(19, 41))  # 0–18 s from a, 19–40 s from b
+
+
+def test_values_set_aside_between_another_files_epochs_are_counted_in_the_warning(
+    tmp_path, leap_second_kernel
+):
+    first = states_at(tmp_path, leap_second_kernel, np.arange(0, 21, 2), name="a.sp3")
+    second = states_at(tmp_path, leap_second_kernel, np.arange(11, 32, 2), shift_m=1.0, name="b.sp3")
+    # a's 16, 18 and 20 s and b's 11, 13 and 15 s; no epoch is shared, so nothing is "repeated".
+    with pytest.warns(
+        RecordsMergedWarning, match="epochs; 6 values set aside between another file's epochs, keeping"
+    ):
+        merge_satellite_states([first, second])
 
 
 def test_one_file_is_returned_as_it_is(tmp_path, leap_second_kernel):
