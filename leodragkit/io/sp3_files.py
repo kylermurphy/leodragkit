@@ -18,9 +18,11 @@ What is read, and checked (D-79, D-83, D-84):
   numbers kept, and one ``Sp3RecordsDroppedWarning`` summarises them.
 
 Files may be plain text or compressed with gzip, bzip2 or xz, recognised from their first bytes
-(``io/text_files.py``).
+(``io/text_files.py``). SP3 text that is not a file on disk (a member of an archive, read in memory) is read
+by ``read_sp3_lines``, which does the parsing for ``read_sp3_file`` too.
 
-Read first: ``read_sp3_file``, then ``read_sp3_header``, ``_sp3_epoch`` and ``_sp3_vector``.
+Read first: ``read_sp3_file``, then ``read_sp3_lines``, ``read_sp3_header``, ``_sp3_epoch`` and
+``_sp3_vector``.
 """
 
 from collections.abc import Iterator
@@ -29,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from leodragkit.io.records import SatelliteStates, input_record_for
+from leodragkit.io.records import InputRecord, SatelliteStates, input_record_for
 from leodragkit.io.repeated_warnings import warn_every_time
 from leodragkit.io.text_files import text_lines
 from leodragkit.time_scales import epochs_from_gps, epochs_from_utc
@@ -73,15 +75,8 @@ class Sp3Header:
 def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> SatelliteStates:
     """Read one satellite's positions and velocities from an SP3 file, in metres, on ``Epochs``.
 
-    Each ``P`` (position) record is paired with the ``V`` (velocity) record after it. Dropped, with their
-    line numbers kept in ``dropped_records`` and counted in one ``Sp3RecordsDroppedWarning``:
-
-    - a pair whose ``P`` or ``V`` is bad (``_sp3_vector`` gives None): both lines;
-    - a ``P`` with no ``V`` before the next record for the satellite, the next epoch or the end;
-    - a ``V`` with no ``P`` before it;
-    - a later pair at an epoch already read: the first good one is kept.
-
-    The states are then sorted by time.
+    Reads the file's lines and records the file (path, size, modification time, SHA-256), then parses them
+    with ``read_sp3_lines``, whose docstring gives the rules for bad, unmatched and repeated records.
 
     Parameters
     ----------
@@ -96,8 +91,7 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
     Raises
     ------
     ValueError
-        For a header that cannot be used (``read_sp3_header``), a missing or unknown ``satellite_id``, a
-        malformed epoch line or a record before the first epoch (naming the line), or no good record at all.
+        As ``read_sp3_lines``, naming the file.
 
     Example::
 
@@ -105,21 +99,70 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
         states = read_sp3_file("spire_nav_L1B_leoOrb_v06_02_2023-12-18T09-51-49_FM134.sp3", kernel)
         states.frames_as_written, len(states)   # (("IGS08",), 3306)
     """
-    # 1. The lines, the header, and which satellite.
     file_path = Path(path).expanduser()
     lines = list(sp3_text_lines(file_path))
-    header = read_sp3_header(lines, file_path.name)
+    return read_sp3_lines(lines, file_path.name, kernel, (input_record_for(file_path),), satellite_id)
+
+
+def read_sp3_lines(
+    lines: list[str],
+    file_name: str,
+    kernel,
+    input_records: tuple[InputRecord, ...],
+    satellite_id: str | None = None,
+) -> SatelliteStates:
+    """Read one satellite's positions and velocities from an SP3 file's lines, in metres, on ``Epochs``.
+
+    For SP3 text that is not a file on disk, such as a member of an archive read in memory; ``read_sp3_file``
+    reads a file's lines and calls this. Each ``P`` (position) record is paired with the ``V`` (velocity)
+    record after it. Dropped, with their line numbers kept in ``dropped_records`` and counted in one
+    ``Sp3RecordsDroppedWarning``:
+
+    - a pair whose ``P`` or ``V`` is bad (``_sp3_vector`` gives None): both lines;
+    - a ``P`` with no ``V`` before the next record for the satellite, the next epoch or the end;
+    - a ``V`` with no ``P`` before it;
+    - a later pair at an epoch already read: the first good one is kept.
+
+    The states are then sorted by time.
+
+    Parameters
+    ----------
+    lines
+        The SP3 text's lines, without line endings, from line 1.
+    file_name
+        The name given in messages and in ``dropped_records``: the file's name, or an archive member's name.
+    kernel
+        The leap-second kernel (``leodragkit.io.spice_kernels.load_leap_second_kernel``), for ``Epochs``.
+    input_records
+        The provenance to attach: the file read, or the archive the text came from (``input_record_for``).
+    satellite_id
+        Which satellite to read, as the text writes it (``"134"``, ``"G01"``). Required when it holds more
+        than one.
+
+    Raises
+    ------
+    ValueError
+        For a header that cannot be used (``read_sp3_header``), a missing or unknown ``satellite_id``, a
+        malformed epoch line or a record before the first epoch (naming the line), or no good record at all.
+
+    Example::
+
+        record = input_record_for(archive_path)
+        states = read_sp3_lines(member_text.splitlines(), member_name, kernel, (record,), satellite_id="L99")
+    """
+    # 1. The header, and which satellite.
+    header = read_sp3_header(lines, file_name)
     if satellite_id is None:
         if len(header.satellite_ids) != 1:
             raise ValueError(
-                f"{file_path.name} holds {len(header.satellite_ids)} satellites; choose one with "
+                f"{file_name} holds {len(header.satellite_ids)} satellites; choose one with "
                 "satellite_id "
                 f"from {list(header.satellite_ids)}."
             )
         satellite_id = header.satellite_ids[0]
     elif satellite_id not in header.satellite_ids:
         raise ValueError(
-            f"{file_path.name} has no satellite {satellite_id!r}; it has {list(header.satellite_ids)}."
+            f"{file_name} has no satellite {satellite_id!r}; it has {list(header.satellite_ids)}."
         )
 
     # 2. Walk the records after the header, pairing P with the V after it (line numbers count from 1).
@@ -146,14 +189,12 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
             try:
                 epoch = _sp3_epoch(line)
             except ValueError as error:
-                raise ValueError(
-                    f"{file_path.name}, line {number}: a malformed epoch line: {error}"
-                ) from None
+                raise ValueError(f"{file_name}, line {number}: a malformed epoch line: {error}") from None
             continue
         if line[:1] not in ("P", "V") or line[1:4].strip() != satellite_id:
             continue  # another record type, or another satellite
         if epoch is None:
-            raise ValueError(f"{file_path.name}, line {number}: a record before the first epoch line.")
+            raise ValueError(f"{file_name}, line {number}: a record before the first epoch line.")
         parsed = _sp3_vector(line)
         values = None if parsed is None else parsed[1]
         if line.startswith("P"):
@@ -179,7 +220,7 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
     # 3. At least one good record; sort by time.
     if not epochs:
         raise ValueError(
-            f"{file_path.name}: no good position and velocity records for satellite {satellite_id!r}."
+            f"{file_name}: no good position and velocity records for satellite {satellite_id!r}."
         )
     order = np.argsort(np.array(epochs, dtype="datetime64[ns]"), kind="stable")
     times = np.array(epochs, dtype="datetime64[ns]")[order]
@@ -190,7 +231,7 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
         shown = ", ".join(str(line) for line in dropped_lines[:10])
         more = "" if len(dropped_lines) <= 10 else f" and {len(dropped_lines) - 10} more"
         warn_every_time(
-            f"{file_path.name}: {len(dropped_lines)} record lines for satellite {satellite_id!r} were "
+            f"{file_name}: {len(dropped_lines)} record lines for satellite {satellite_id!r} were "
             "dropped "
             f"(bad, unmatched or repeated): lines {shown}{more}. Kept: {len(times)} epochs.",
             Sp3RecordsDroppedWarning,
@@ -206,8 +247,8 @@ def read_sp3_file(path: str | Path, kernel, satellite_id: str | None = None) -> 
         frame=header.frame,
         frames_as_written=(header.coordinate_system,),
         satellite_id=satellite_id,
-        dropped_records=tuple((file_path.name, line) for line in dropped_lines),
-        input_records=(input_record_for(file_path),),
+        dropped_records=tuple((file_name, line) for line in dropped_lines),
+        input_records=input_records,
     )
 
 

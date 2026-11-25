@@ -14,12 +14,14 @@ import warnings
 import numpy as np
 import pytest
 
+from leodragkit.io.records import input_record_for
 from leodragkit.io.sp3_files import (
     Sp3RecordsDroppedWarning,
     _sp3_epoch,
     _sp3_vector,
     read_sp3_file,
     read_sp3_header,
+    read_sp3_lines,
     sp3_text_lines,
 )
 
@@ -317,3 +319,31 @@ def test_a_file_that_cannot_be_read_raises_naming_the_line(tmp_path, leap_second
     change(lines)
     with pytest.raises(ValueError, match=message):
         read_sp3_file(write_sp3(tmp_path, lines), leap_second_kernel)
+
+
+# --- read_sp3_lines (task I5): SP3 text that is not a file on disk ----------------------------------
+
+
+def test_lines_give_the_same_states_as_the_file_they_came_from(tmp_path, leap_second_kernel):
+    path = write_sp3(tmp_path, body())
+    from_file = read_quietly(path, leap_second_kernel)
+    lines = path.read_text().splitlines()
+    from_lines = read_sp3_lines(lines, "orbit.sp3", leap_second_kernel, (input_record_for(path),))
+    np.testing.assert_array_equal(from_lines.epochs.gps, from_file.epochs.gps)
+    np.testing.assert_array_equal(from_lines.positions_m, from_file.positions_m)
+    np.testing.assert_array_equal(from_lines.velocities_m_per_s, from_file.velocities_m_per_s)
+    assert (from_lines.satellite_id, from_lines.frames_as_written) == ("134", ("IGS08",))
+    assert from_lines.input_records == from_file.input_records
+
+
+def test_lines_are_named_and_recorded_as_the_caller_says(tmp_path, leap_second_kernel):
+    # Text from inside an archive: messages and dropped records name the member; the archive is the record.
+    archive = tmp_path / "leoOrb_nrt_2024_131.tar.gz"
+    archive.write_bytes(b"stands in for the archive")
+    lines = [*HEADER_LINES, *body(), "EOF"]
+    lines[14] = record("134", "P", "0.000000", "0.000000", "0.000000")  # the second epoch's P (line 15)
+    member = "leoOrb_2024.131.134.12_0001.0001_sp3"
+    with pytest.warns(Sp3RecordsDroppedWarning, match=f"^{member}: 2 record lines"):
+        states = read_sp3_lines(lines, member, leap_second_kernel, (input_record_for(archive),))
+    assert states.dropped_records == ((member, 15), (member, 16))
+    assert [item.path.name for item in states.input_records] == ["leoOrb_nrt_2024_131.tar.gz"]
