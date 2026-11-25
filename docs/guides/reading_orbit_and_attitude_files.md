@@ -106,6 +106,7 @@ states = states_by_satellite["169"]      # SatelliteStates: 1440 epochs, one a m
 - **Where archives live:** `<ucar_spire>/leoOrb/<YYYY>/leoOrb_nrt_<YYYY>_<DDD>.tar.gz`. Archives already there are never fetched again. To fetch days without reading them, call `download_ucar_spire_orbit_archive(day, directory)` for each day.
 - **UCAR has gaps** (e.g. 2021-01-16 to 2021-09-07, 2023-07-19 to 2024-01-15). A day of the span without an archive raises; pass `allow_missing_days=True` to get the other days, with one `UcarDaysMissingWarning`.
 - **One `RecordsMergedWarning` per satellite** says how many values came from more than one fit and how much the fits disagree there: typically 0.1–0.8 m in position and under 1 mm/s in velocity.
+- **Time and memory** (one CPU, July 2022, 26 satellites): about 1.6 s per day for every satellite, 0.15 s per day for one; a month of every satellite holds about 0.3 GB at its peak. Almost all of it is reading the SP3 text. For many months of every satellite, loading month by month in a loop keeps memory low.
 
 ## 4. Observed attitude only
 

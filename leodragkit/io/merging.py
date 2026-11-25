@@ -171,27 +171,25 @@ def overlap_differences(records_list: Sequence[SatelliteStates | AttitudeRecords
             print(difference.first_source, difference.second_source, difference.quantity, difference.maximum)
     """
     differences = []
-    for first_index, first in enumerate(records_list):
-        for second in records_list[first_index + 1 :]:
-            _, in_first, in_second = np.intersect1d(first.epochs.gps, second.epochs.gps, return_indices=True)
-            if isinstance(first, AttitudeRecords):
-                both_observed = _observed(first)[in_first] & _observed(second)[in_second]
-                in_first, in_second = in_first[both_observed], in_second[both_observed]
-                if len(in_first):
-                    angle = _angle_between_deg(
-                        first.quaternions[in_first], second.quaternions[in_second], first
-                    )
-                    differences.append(_difference(first, second, "attitude angle", "deg", angle))
-                continue
+    for first_index, second_index in _overlapping_file_pairs(records_list):  # only these can share epochs
+        first, second = records_list[first_index], records_list[second_index]
+        _, in_first, in_second = np.intersect1d(first.epochs.gps, second.epochs.gps, return_indices=True)
+        if isinstance(first, AttitudeRecords):
+            both_observed = _observed(first)[in_first] & _observed(second)[in_second]
+            in_first, in_second = in_first[both_observed], in_second[both_observed]
             if len(in_first):
-                for quantity, unit, field in (
-                    ("position", "m", "positions_m"),
-                    ("velocity", "m/s", "velocities_m_per_s"),
-                ):
-                    gap = np.linalg.norm(
-                        getattr(first, field)[in_first] - getattr(second, field)[in_second], axis=1
-                    )
-                    differences.append(_difference(first, second, quantity, unit, gap))
+                angle = _angle_between_deg(first.quaternions[in_first], second.quaternions[in_second], first)
+                differences.append(_difference(first, second, "attitude angle", "deg", angle))
+            continue
+        if len(in_first):
+            for quantity, unit, field in (
+                ("position", "m", "positions_m"),
+                ("velocity", "m/s", "velocities_m_per_s"),
+            ):
+                gap = np.linalg.norm(
+                    getattr(first, field)[in_first] - getattr(second, field)[in_second], axis=1
+                )
+                differences.append(_difference(first, second, quantity, unit, gap))
     return differences
 
 
@@ -231,14 +229,18 @@ def _rows_kept_by_centrality(states_list: list[SatelliteStates]) -> np.ndarray:
     # 1. Every file's epochs as integer nanoseconds.
     times_by_file = [states.epochs.gps.astype(np.int64) for states in states_list]
 
-    # 2. For each file, compare every row with every other file at that instant.
+    # 2. For each file, compare every row with each other file whose span overlaps its own (no other can
+    #    cover its instants): a file has a few such neighbours however many files there are.
+    neighbours = {file_index: [] for file_index in range(len(states_list))}
+    for first_index, second_index in _overlapping_file_pairs(states_list):
+        neighbours[first_index].append(second_index)
+        neighbours[second_index].append(first_index)
     keep_by_file = []
     for file_index, times in enumerate(times_by_file):
         own_centrality = np.minimum(times - times[0], times[-1] - times)
         keep = np.ones(len(times), dtype=bool)
-        for other_index, other_times in enumerate(times_by_file):
-            if other_index == file_index:
-                continue
+        for other_index in sorted(neighbours[file_index]):
+            other_times = times_by_file[other_index]
             other_centrality = np.minimum(times - other_times[0], other_times[-1] - times)
             is_more_central = (other_centrality > own_centrality) | (
                 (other_centrality == own_centrality) & (other_index < file_index)
@@ -249,6 +251,22 @@ def _rows_kept_by_centrality(states_list: list[SatelliteStates]) -> np.ndarray:
     # 3. The kept rows in time order (no two share an epoch: a tie always goes to one file).
     rows = np.flatnonzero(np.concatenate(keep_by_file))
     return rows[np.argsort(np.concatenate(times_by_file)[rows], kind="stable")]
+
+
+def _overlapping_file_pairs(records_list) -> list[tuple[int, int]]:
+    """Index pairs (i < j), in list order, of the records whose spans [first epoch, last epoch] overlap.
+
+    Only such pairs can share an epoch or cover each other's instants, so merging compares only them: each
+    UCAR fit, for example, overlaps two or three others, however many days are merged.
+    """
+    firsts = np.array([records.epochs.gps[0] for records in records_list])
+    lasts = np.array([records.epochs.gps[-1] for records in records_list])
+    pairs = []
+    for first_index in range(len(records_list)):
+        later = np.arange(first_index + 1, len(records_list))
+        overlapping = later[(firsts[later] <= lasts[first_index]) & (lasts[later] >= firsts[first_index])]
+        pairs.extend((first_index, int(second_index)) for second_index in overlapping)
+    return pairs
 
 
 def _is_covered_by(file_times: np.ndarray, times: np.ndarray) -> np.ndarray:
