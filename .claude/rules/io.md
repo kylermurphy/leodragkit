@@ -12,7 +12,7 @@ paths:
 
 | Function | Does | Rules |
 |---|---|---|
-| `local_path_for_<source>(data_directory, ...)` | where the file lives | pure; uses the provider's own file names and folders, so files fetched by other tools are reused |
+| `local_path_for_<source>(data_directory, ...)` | where the file lives | pure; uses the provider's own file names and folders, so files fetched by other tools are reused, unless a decision records an exception (D-90: UCAR's archives in the user's layout) |
 | `download_<source>(..., data_directory)` | fetches the file only when the remote copy is newer; returns its path | goes through `io/http_download.py`; writes atomically |
 | `read_<source>_file(path)` | parses one file into a pandas DataFrame | pure: no network, no other files; tested on fixtures in `tests/fixtures/` |
 | `load_<source>(data_directory, start_utc, end_utc, allow_download)` | what the rest of the package calls | returns the data and its input records (D-15) |
@@ -41,7 +41,7 @@ A module may add private helpers but no other public functions without the user'
 
 ## Parsing
 
-- **Several files.** Readers read one file; `io/merging.py` joins records of one satellite from a list of files, by the rules of D-87, and reports the differences where they overlap. Files are passed as a list, never discovered by provider-specific names.
+- **Several files.** Readers read one file; `io/merging.py` joins records of one satellite from a list of files, by the rules of D-87 and D-89 (files on offset time grids), and reports the differences where they overlap. Readers and merging take files as a list, never discovered by provider-specific names; a source module's `load_<source>` finds its own files with `local_path_for_<source>`.
 - **Standard records.** Readers return the record type for their kind, from `io/records.py`: `SatelliteStates` or `AttitudeRecords` (D-83), with units in field names and times as `Epochs` (UTC, GPS and SPICE ET, D-82).
 - **Malformed input raises** with the file name and line number. Never skip lines silently.
 - **SP3 headers are read, not assumed.** Take the time system, frame and sampling interval from the header. Map the frame name to a label from the fixed list (IGS08, IGb08, IGS14, IGb14, IGS20, ITR08, ITR14 and ITR20 → `"ITRF"`), and raise on any other. Positions are in km and velocities in dm/s in the file; convert them to m and m/s. A file without velocities raises (D-83). A `V` clock rate of 999999.999999 means "not estimated" (D-84).

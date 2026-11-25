@@ -339,6 +339,21 @@ Details: `docs/plans/I3_merging.md`.
 6. **Zero speed** raises, naming the epoch.
 7. **Colours.** The plot colours panels by cos δ on a fixed diverging scale: blue (wake, −1), white (edge-on, 0: the flow perpendicular to the normal), red (ram, +1).
 
+**D-89. Orbit merging also resolves files on different time grids: an epoch is kept only if no other file covering that instant has it more central.** User, 2026-11-25. Extends D-87's orbit rule from identical epochs to instants. For a row at time *t* in file *f*, with *d_f(t)* the distance from *t* to the nearer end of *f*'s span: the row is set aside if another file *g* covers *t* and *d_g(t) > d_f(t)*, or *d_g(t) = d_f(t)* and *g* is earlier in the list. *g* covers *t* if *t* is one of *g*'s epochs, or lies between two consecutive epochs of *g* no more than 1.5 × *g*'s median step apart, so a gap in *g* does not remove *f*'s values. Files on one time grid give exactly D-87's result; files on offset grids give contiguous blocks instead of interleaving. Why: UCAR's hourly ~2 h fits sample on different seconds (e.g. :44 and :20 past the minute), and the epoch-by-epoch rule interleaved them (merged steps of 1–36 s instead of 60 s, decimetre jumps between neighbours; FM169, 2024-05-09 to 11). With the rule, those three days merge into 63 contiguous blocks, one per fit. The `RecordsMergedWarning` also counts values set aside between another file's epochs. Details: `docs/plans/I5_ucar_spire_orbits.md`.
+
+**D-90. UCAR's Spire orbits are a source module, `io/ucar_spire_orbits.py`, reading daily archives in the user's layout `<ucar_spire>/leoOrb/<YYYY>/leoOrb_nrt_<YYYY>_<DDD>.tar.gz`.** User, 2026-11-25.
+
+- **Layout.** An exception to the io rule "provider's own folders" (UCAR's is `level1b/<YYYY>/<DDD>/`, one archive per folder): the user's archives already use this layout, with UCAR's own file names. The rule remains the default; exceptions are recorded as decisions.
+- **Data directory:** the main config's new `ucar_spire` key (D-34), passed by the caller like every other data directory.
+- **Archives are kept as downloaded** and read in memory, never unpacked; no seek index and no notebook manifests (leoOrb archives are 1–3 MB, read whole in about 0.03 s).
+- **Downloads** go through `io/http_download.py::download_file`. An archive on disk is treated as complete (UCAR writes each day once, the day after). Each download and each read is checked with gzip's CRC-32 and length, since UCAR publishes no checksums. A day UCAR lacks (HTTP 404) raises `UcarArchiveMissingError`. No retry loop.
+- **Satellite ids** are the three-digit numbers in UCAR's member names (`"169"`), as in Spire's own SP3 files; UCAR's SP3 headers say `L99` for every satellite.
+- **`load_ucar_spire_orbits`** returns a dict of `SatelliteStates` by satellite id (one entry when a satellite is named). It reads every day the span touches, and the days either side when available. A day of the span without an archive raises; with `allow_missing_days=True`, one `UcarDaysMissingWarning` names it and the rest is returned.
+- **Provenance:** one `InputRecord` per archive read; member names appear in `dropped_records`.
+- **Orbits only:** UCAR's attitude ("chacc 2.0") is left out; its overlapping files disagree by more than 10° at 24–41 % of shared seconds (2024-05-10), unexplained.
+
+Details: `docs/plans/I5_ucar_spire_orbits.md`.
+
 ## Licence
 
 **D-32. leodragkit is released under the MIT licence.** User, 2026-10-27. This is compatible with D-28: the aero code is written from the published equations, and ADBSat's GPL-3 code is used only as a test oracle, never copied or translated.

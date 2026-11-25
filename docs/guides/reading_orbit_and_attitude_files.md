@@ -56,7 +56,7 @@ The list can come from anywhere: `glob` as here, a list you type, or a search by
 
 | Kind | Kept | Why |
 | --- | --- | --- |
-| orbit | the value from the file in which that epoch lies **furthest from either end** of the file's span | an orbit-determination filter's solution is least reliable near the ends of its arc |
+| orbit | the value from the file in which that instant lies **furthest from either end** of the file's span; files sampled on offset time grids give contiguous blocks, never interleaved values | an orbit-determination filter's solution is least reliable near the ends of its arc |
 | attitude | an **observed** value over a repeated or default one | a gap in one file may be observed in another |
 
 Ties go to the earlier file in your list. Every file read is kept in `input_records`. One `RecordsMergedWarning` says how many epochs were in more than one file and how much the files disagreed there, for example:
@@ -80,6 +80,32 @@ for difference in overlap_differences(pieces):
           difference.quantity, f"median {difference.median:.3f} {difference.unit}",
           f"max {difference.maximum:.3f} {difference.unit}")
 ```
+
+### UCAR's Spire orbits, by date
+
+UCAR (CDAAC) publishes near-real-time Spire orbits as one `.tar.gz` archive per day, holding one SP3 file per satellite per hour: overlapping ~2 h fits by UCAR, every 60 s. These are UCAR's fits, not Spire's own L1B orbits. `load_ucar_spire_orbits` reads them by date, straight from the archives (nothing is unpacked), and merges each satellite's fits:
+
+```python
+from datetime import UTC, datetime
+
+from leodragkit.io.ucar_spire_orbits import load_ucar_spire_orbits
+
+states_by_satellite = load_ucar_spire_orbits(
+    main_config.data_directories.ucar_spire,
+    datetime(2024, 5, 10, tzinfo=UTC),
+    datetime(2024, 5, 11, tzinfo=UTC),   # not included
+    kernel,
+    satellite_id="169",                  # leave out to load every satellite in the span
+    allow_download=True,                 # fetch archives missing from the data directory
+)
+states = states_by_satellite["169"]      # SatelliteStates: 1440 epochs, one a minute
+```
+
+- **You get a dict** of `SatelliteStates` by satellite id, the three-digit number in UCAR's file names (`"169"`, as in Spire's own SP3 files). UCAR's SP3 headers write `L99` for every satellite, so the id comes from the file name.
+- **Days.** The archive of every day the span touches is required. The days either side are read when available, because fits there reach into the span: fit 00 of a day starts near 23:00 the day before.
+- **Where archives live:** `<ucar_spire>/leoOrb/<YYYY>/leoOrb_nrt_<YYYY>_<DDD>.tar.gz`. Archives already there are never fetched again. To fetch days without reading them, call `download_ucar_spire_orbit_archive(day, directory)` for each day.
+- **UCAR has gaps** (e.g. 2021-01-16 to 2021-09-07, 2023-07-19 to 2024-01-15). A day of the span without an archive raises; pass `allow_missing_days=True` to get the other days, with one `UcarDaysMissingWarning`.
+- **One `RecordsMergedWarning` per satellite** says how many values came from more than one fit and how much the fits disagree there: typically 0.1–0.8 m in position and under 1 mm/s in velocity.
 
 ## 4. Observed attitude only
 
@@ -122,6 +148,10 @@ attitude = attitude_in_itrf(attitude, orbit)       # Spire's orbit frame → ITR
 | --- | --- |
 | `The leap-second kernel … is missing` | load it with `allow_download=True`, or download `naif0012.tls` into your `spice_kernels` directory |
 | `data_directories is missing ['spice_kernels']` | your main config is older than the kernel: add a `spice_kernels:` line (see `config/main_config.example.yaml`) |
+| `data_directories is missing ['ucar_spire']` | your main config is older than the UCAR reader: add a `ucar_spire:` line under `data_directories` (see `config/main_config.example.yaml`) |
+| `No UCAR orbit archive for 2024-05-11 …: not in the data directory` | pass `allow_download=True`, or `allow_missing_days=True` to load the other days |
+| `No UCAR orbit archive for … : UCAR has none` | a gap in UCAR's record: pass `allow_missing_days=True`, or choose another span |
+| `satellite_id must be a satellite's three-digit number` | UCAR's ids are the numbers in its file names: `"169"`, not `"FM169"` |
 | `holds 2 satellites; choose one with satellite_id` | an SP3 file with several satellites: pass `satellite_id="…"` to `read_sp3_file` or `read_sp3_files` |
 | `coordinate system 'XXX' is not on the list of ITRF realisations` | the file's frame is not one leodragkit reads as ITRF; check the provider's documentation before adding it |
 | `Cannot merge AttitudeRecords with different file_version` | read the versions separately; their flags mean different things |
