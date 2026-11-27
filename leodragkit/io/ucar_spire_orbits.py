@@ -45,6 +45,8 @@ MEMBER_NAME_PATTERN = re.compile(
     r"^leoOrb_(?P<year>\d{4})\.(?P<day_of_year>\d{3})\.(?P<satellite_id>\d{3})\.(?P<hour>\d{2})_\d{4}\.\d{4}_sp3$"
 )
 SATELLITE_ID_PATTERN = re.compile(r"^\d{3}$")
+# leoOrb_nrt_2024_131.tar.gz: year and day of the year of the archive.
+ARCHIVE_NAME_PATTERN = re.compile(r"^leoOrb_nrt_(?P<year>\d{4})_(?P<day_of_year>\d{3})\.tar\.gz$")
 
 
 class UcarDaysMissingWarning(UserWarning):
@@ -155,9 +157,10 @@ def read_ucar_spire_orbit_file(
 ) -> list[SatelliteStates]:
     """Every hourly orbit fit in one daily archive, as one ``SatelliteStates`` each, read in memory.
 
-    Each member must be a file named as UCAR names them; its SP3 text is parsed by ``read_sp3_lines`` and
-    labelled with the satellite number from its name. The archive is the input record of every fit. The gzip
-    stream is read to its end, so its CRC-32 and length are checked.
+    The archive must be named as UCAR names them (``leoOrb_nrt_<YYYY>_<DDD>.tar.gz``), which gives its day.
+    Each member must be a file named as UCAR names them, for that same day; its SP3 text is parsed by
+    ``read_sp3_lines`` and labelled with the satellite number from its name. The archive is the input
+    record of every fit. The gzip stream is read to its end, so its CRC-32 and length are checked.
 
     Parameters
     ----------
@@ -176,17 +179,25 @@ def read_ucar_spire_orbit_file(
     Raises
     ------
     ValueError
-        For a member that is not a file or not named as UCAR names them, a corrupt archive (download it
-        again), a satellite id that is not three digits, or SP3 text ``read_sp3_lines`` cannot use.
+        For an archive not named as UCAR names them, a member that is not a file, not named as UCAR names
+        them, or named for another day than the archive's; a corrupt archive (download it again); a
+        satellite id that is not three digits; or SP3 text ``read_sp3_lines`` cannot use.
 
     Example::
 
         fits = read_ucar_spire_orbit_file(archive_path, kernel, satellite_id="169")
         [len(fit) for fit in fits]   # e.g. [127, 163, 136, …]: about 2 h each, every 60 s
     """
-    # 1. One input record for the whole archive.
+    # 1. The archive's day, from its name; one input record for the whole archive.
     _check_satellite_id(satellite_id)
     archive_path = Path(archive_path)
+    archive_match = ARCHIVE_NAME_PATTERN.match(archive_path.name)
+    if archive_match is None:
+        raise ValueError(
+            f"{archive_path.name} is not named as UCAR names its daily orbit archives, such as "
+            "leoOrb_nrt_2024_131.tar.gz; the name gives the day its members must belong to."
+        )
+    archive_day = (archive_match["year"], archive_match["day_of_year"])
     record = input_record_for(archive_path)
 
     # 2. One pass through the archive in memory; only the wanted members are parsed.
@@ -199,6 +210,11 @@ def read_ucar_spire_orbit_file(
                     raise ValueError(
                         f"{archive_path.name}: unexpected member {member.name!r}; expected files named "
                         "like leoOrb_2024.131.169.12_0001.0001_sp3."
+                    )
+                if (match["year"], match["day_of_year"]) != archive_day:
+                    raise ValueError(
+                        f"{archive_path.name}: member {member.name!r} is named for day "
+                        f"{match['year']}.{match['day_of_year']}, not the archive's {'.'.join(archive_day)}."
                     )
                 if satellite_id is not None and match["satellite_id"] != satellite_id:
                     continue

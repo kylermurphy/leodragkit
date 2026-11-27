@@ -229,11 +229,12 @@ def test_an_archive_can_be_read_for_one_satellite(tmp_path, leap_second_kernel):
 
 
 def test_an_unexpected_member_or_a_corrupt_archive_raises(tmp_path, leap_second_kernel):
-    odd = tmp_path / "odd.tar.gz"
+    odd = tmp_path / "leoOrb_nrt_2024_131.tar.gz"
     odd.write_bytes(archive_bytes({"readme.txt": "not an orbit"}))
-    with pytest.raises(ValueError, match="odd.tar.gz: unexpected member 'readme.txt'"):
+    with pytest.raises(ValueError, match="leoOrb_nrt_2024_131.tar.gz: unexpected member 'readme.txt'"):
         read_ucar_spire_orbit_file(odd, leap_second_kernel)
-    corrupt = tmp_path / "corrupt.tar.gz"
+    corrupt = tmp_path / "corrupt" / "leoOrb_nrt_2024_131.tar.gz"
+    corrupt.parent.mkdir()
     corrupt.write_bytes(archive_bytes_for(DAY, FITS_BY_DAY[DAY])[:-8] + b"\0\0\0\0" + b"\0\0\0\0")
     with pytest.raises(ValueError, match="corrupt.*download it again"):
         read_ucar_spire_orbit_file(corrupt, leap_second_kernel)
@@ -354,3 +355,23 @@ def test_a_non_ascii_byte_drops_its_record_and_names_the_member(tmp_path, leap_s
     with pytest.warns(Sp3RecordsDroppedWarning, match=name):
         (fit,) = read_ucar_spire_orbit_file(archive_path, leap_second_kernel)
     assert len(fit) == 2
+
+
+def test_a_member_named_for_another_day_than_its_archive_raises(tmp_path, leap_second_kernel):
+    # A 2024-05-10 archive (day 131) holding a member named for day 130: a misfiled or renamed archive.
+    archive_path = local_path_for_ucar_spire_orbit_archive(tmp_path, DAY)
+    archive_path.parent.mkdir(parents=True)
+    member = "leoOrb_2024.130.169.12_0001.0001_sp3"
+    archive_path.write_bytes(archive_bytes({member: fit_text(datetime(2024, 5, 9, 11, 0, 44), 3, 6670.0)}))
+    with pytest.raises(
+        ValueError,
+        match="'leoOrb_2024.130.169.12_0001.0001_sp3' is named for day 2024.130, not the archive's 2024.131",
+    ):
+        read_ucar_spire_orbit_file(archive_path, leap_second_kernel)
+
+
+def test_an_archive_not_named_as_ucar_names_them_raises(tmp_path, leap_second_kernel):
+    renamed = tmp_path / "orbits_may_10.tar.gz"
+    renamed.write_bytes(archive_bytes_for(DAY, FITS_BY_DAY[DAY]))
+    with pytest.raises(ValueError, match="orbits_may_10.tar.gz is not named as UCAR names"):
+        read_ucar_spire_orbit_file(renamed, leap_second_kernel)
