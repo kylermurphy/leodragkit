@@ -364,6 +364,28 @@ Details: `docs/plans/I5_ucar_spire_orbits.md`.
 
 Details: `docs/plans/A4c_flow_conditions.md`.
 
+**D-92. From panels to Cd·A (A5).** User, 2026-11-26.
+
+1. **Three steps:** A5a (surface interaction, model signature), A5b (integration), A5c (`drag_area`).
+2. **The reference area is required, with no default,** and recorded in the output. Forces and Cd·A do not depend on it; only the coefficients do. Its values:
+   - a number in m²;
+   - `"projected"`: the area facing the flow at each epoch, Σ A·max(cos δ, 0);
+   - `"mean_projected"`: that area's mean over the epochs computed;
+   - `"max_projected"`: its maximum over those epochs;
+   - `"face:<component>"`: the area of a named component's largest flat face, a fixed number (for example `"face:panel_plus_y"`, one side of a solar panel).
+
+   **Caveat, stated in the code, the output and a warning:** until shadowing exists (A6), and whenever it is off, the projected areas count panels hidden behind other panels. They are exact only for convex shapes, and overestimate for spacecraft with deployables or concave parts. A `ProjectedAreaWithoutShadowingWarning` is shown every time a projected reference area is used without shadowing.
+3. **Moments** are computed only when both a moment point and a reference length are given. They serve attitude dynamics and control, not drag or effective density.
+4. **Lift and side force are orbit-based:** lift perpendicular to the flow towards radial-up, side force along the orbit normal. The body-frame force-coefficient vector stays authoritative (D-39).
+5. **Sentman uses the mean speed ratio and the composition model's temperature,** k = 1/2 (D-45), and each panel's α and wall temperature from its material.
+6. **B(t) = Cd·A(t) / m** (m²/kg, D-21); averaging over a window in seconds or over one orbit, only when asked.
+7. **`drag_area` sizes its chunks from `memory_budget_gb`**, default 1.0, a performance setting.
+8. **One result for the whole spacecraft per epoch, plus a breakdown by component:** each component's force-coefficient vector and Cd·A per epoch, (T, C), cheap since components are few. Per-panel contributions (T, N) only when asked, for diagnostics.
+9. **The workflow `drag_area_from_attitude` (W1) moves to after A7.**
+10. **The model lookup:** `gas_surface.py` holds `GAS_SURFACE_MODEL_NAMES` and `gas_surface_model(name)`, importing a model when asked (each model imports `gas_surface.py`, so a table built at import would be circular). Refines D-55.
+
+Details: `docs/plans/A5_overview.md`.
+
 ## Licence
 
 **D-32. leodragkit is released under the MIT licence.** User, 2026-10-27. This is compatible with D-28: the aero code is written from the published equations, and ADBSat's GPL-3 code is used only as a test oracle, never copied or translated.

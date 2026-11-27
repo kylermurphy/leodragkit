@@ -44,9 +44,11 @@ Plan and module layout: `docs/aero_plan.md`. Validation rungs V0–V7 are define
 | I5 | `io/ucar_spire_orbits.py`: UCAR's Spire orbits (leoOrb) from daily archives, loaded by date (`load_ucar_spire_orbits` → `SatelliteStates` by satellite); `read_sp3_lines`; orbit merging on offset time grids; config key `ucar_spire` | I4 | M | for review | D-89, D-90. Step plan: `docs/plans/I5_ucar_spire_orbits.md`. Four components, one commit each |
 | A4b | `PanelFlowGeometry` (cos δ, shear direction t̂); plot level 2 (the flow on the spacecraft) | I3 | S | done (2026-11-04; component 3 for review) | D-44, D-50, D-53, D-61, D-88. Step plan: `docs/plans/A4b_flow_geometry.md` |
 | A4c | `aero/flow_conditions.py`: `AeroAtmosphere` → `FlowConditions` (speed ratios per species and mean, mass fractions) | A4b | S | done (2026-11-26) | D-12, D-45, D-53, D-91. Step plan: `docs/plans/A4c_flow_conditions.md` |
-| A5 | Constant `SurfaceInteraction`, `integration.py` and `drag_area.py`: force and moment vectors, drag, lift, side force, Cd·A, B(t), averaging; chunked over epochs, with a timing benchmark | A4c | M | todo | D-21, D-39, D-52, D-54. The workflow `drag_area_from_attitude` comes with it (W1). V2 meshed sphere, V3 |
-| A6 | Shadowing: centroid projection with self-exclusion; plot shadowed panels | A5 | M | todo | Plate-in-front-of-box, L-shape and convex-sphere cases. V3 |
-| A7 | Connect to `AtmosphereState`, with the mixed-model warning | A5, D1 | S | todo | D-10, D-12 |
+| A5a | `accommodation.py`: constant `SurfaceInteraction`; the model lookup; `sentman_model` behind the common signature | A4c | S | done (2026-11-26) | D-45, D-52, D-55, D-92. Step plan: `docs/plans/A5a_surface_interaction.md`; overview `docs/plans/A5_overview.md` |
+| A5b | `integration.py`: panel force sum, force-coefficient vector, Cd·A; drag, lift (radial) and side (orbit normal); projected and reference area; moments when asked; V2 meshed sphere | A5a | M | todo | D-21, D-38, D-39, D-50, D-92 |
+| A5c | `drag_area.py`: chunks by memory budget, `AerodynamicResult`, B(t) and averaging, metadata, timing benchmark | A5b | M | todo | D-21, D-54, D-92. V3 |
+| A6 | Shadowing: centroid projection with self-exclusion; plot shadowed panels | A5c | M | todo | Plate-in-front-of-box, L-shape and convex-sphere cases. V3 |
+| A7 | Connect to `AtmosphereState`, with the mixed-model warning | A5c, D1 | S | todo | D-10, D-12 |
 | A8 | `gas_surface_dria.py`: per-species Sentman, mass-weighted | A7 | S | todo | D-45. V1 |
 | A9 | Accommodation: constant, and the Walker/Langmuir surface-coverage model | A8 | M | todo | Material surface-atom mass |
 | A10 | `gas_surface_cll.py`: CLL plate (σ_n, σ_t), with constant and Walker accommodation | A9 | M | todo | D-46. V1, V2 |
@@ -75,7 +77,7 @@ Plan and module layout: `docs/aero_plan.md`. Validation rungs V0–V7 are define
 
 | ID | Task | Depends on | Size | Status | Notes |
 |---|---|---|---|---|---|
-| W1 | Workflows and `ldk` commands, added as each building block lands; the composite `reentry_forecast` last | per workflow | S each | todo | D-16, D-17. The first is `drag_area_from_attitude`, with A4. |
+| W1 | Workflows and `ldk` commands, added as each building block lands; the composite `reentry_forecast` last | per workflow | S each | todo | D-16, D-17. The first is `drag_area_from_attitude`, with A4.. `drag_area_from_attitude` comes after A7 (D-92) |
 
 ## Later (parked, not forgotten)
 

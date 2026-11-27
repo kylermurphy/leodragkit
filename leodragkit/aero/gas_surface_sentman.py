@@ -35,11 +35,18 @@ Sources:
 Read first: ``compute_reflected_speed_ratio``.
 """
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import ArrayLike
 from scipy.special import erfc
 
 from leodragkit.aero.gas_surface import FlatPlateCoefficients
+
+if TYPE_CHECKING:  # type hints only: these modules import this one's constants, so not at run time
+    from leodragkit.aero.accommodation import SurfaceInteraction
+    from leodragkit.aero.flow_conditions import FlowConditions
+    from leodragkit.aero.frames import PanelFlowGeometry
 
 # The two conventions for the reflected-speed constant k. Sentman uses 1/2 by default; DRIA uses 2/3.
 KOPPENWALLNER_REFLECTED_SPEED_CONSTANT = 0.5  # ADBSat's code; the Sentman default, for comparison
@@ -205,6 +212,52 @@ def compute_sentman_flat_plate_coefficients(
     c_d = c_p * cos_delta + c_t * sin_delta
 
     return FlatPlateCoefficients(pressure_coefficient=c_p, shear_coefficient=c_t, drag_coefficient=c_d)
+
+
+def sentman_model(
+    geometry: "PanelFlowGeometry", conditions: "FlowConditions", interaction: "SurfaceInteraction"
+) -> FlatPlateCoefficients:
+    """Sentman's coefficients for every panel at every epoch, in the signature every model shares (D-52).
+
+    The air is treated as one gas: the mean speed ratio s̄ and the temperature T∞ of ``conditions``
+    (DRIA, task A8, uses the per-species values instead). Each panel's reflected speed ratio r comes from its
+    own α and wall temperature, and the interaction's k (1/2 for Sentman, D-45):
+
+        r = compute_reflected_speed_ratio(s̄, T∞, T_w, α, k)          (T, N)
+        C_p, C_τ, C_d = compute_sentman_flat_plate_coefficients(cos δ, s̄, r)
+
+    Raises
+    ------
+    ValueError
+        If the geometry and conditions are not on the same epochs, or the interaction is for another number
+        of panels or epochs.
+
+    Example::
+
+        coefficients = sentman_model(geometry, conditions, interaction)
+        coefficients.drag_coefficient.shape   # (T, N)
+    """
+    # 1. One set of epochs, and one set of panels.
+    if conditions.time_scale != geometry.time_scale or not np.array_equal(conditions.times, geometry.times):
+        raise ValueError("The flow conditions must be on the geometry's epochs and time scale.")
+    rows, panels = interaction.energy_accommodation.shape
+    if panels != geometry.panel_count or rows not in (1, len(geometry)):
+        raise ValueError(
+            f"The surface interaction is {rows} × {panels} (epochs × panels); the geometry is "
+            f"{len(geometry)} × {geometry.panel_count}."
+        )
+
+    # 2. One gas: the mean speed ratio and the temperature, as (T, 1) columns against (T or 1, N) panels.
+    speed_ratio = conditions.mean_speed_ratio[:, np.newaxis]
+    temperature = conditions.temperature_kelvin[:, np.newaxis]
+    reflected = compute_reflected_speed_ratio(
+        speed_ratio,
+        temperature,
+        interaction.wall_temperature_kelvin,
+        interaction.energy_accommodation,
+        reflected_speed_constant=interaction.reflected_speed_constant,
+    )
+    return compute_sentman_flat_plate_coefficients(geometry.cos_incidence, speed_ratio, reflected)
 
 
 def _as_checked_array(
