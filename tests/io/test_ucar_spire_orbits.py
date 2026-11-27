@@ -333,3 +333,24 @@ def test_a_real_day_of_one_satellite_loads_one_epoch_a_minute(tmp_path, leap_sec
         tmp_path, SPAN_START, SPAN_END, leap_second_kernel, satellite_id="169", allow_download=True
     )
     assert 1400 < len(states["169"]) <= 1440  # FM169 on 2024-05-10: 1440 epochs, every 60 s
+
+
+def test_a_non_ascii_byte_drops_its_record_and_names_the_member(tmp_path, leap_second_kernel):
+    # Decoded with replacement, as io/text_files.py does: the parser rejects that record and the warning names
+    # the member, instead of a bare UnicodeDecodeError that names neither the archive nor the member.
+    from leodragkit.io.sp3_files import Sp3RecordsDroppedWarning
+
+    name = f"leoOrb_{DAY:%Y}.{DAY:%j}.169.12_0001.0001_sp3"
+    text = fit_text(datetime(2024, 5, 10, 11, 0, 44), 3, 6670.0).encode("ascii")
+    second_position = text.index(b"PL99", text.index(b"PL99") + 1)
+    text = text[: second_position + 8] + b"\xe9" + text[second_position + 9 :]  # one byte of the 2nd P line
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo(name)
+        info.size = len(text)
+        archive.addfile(info, io.BytesIO(text))
+    archive_path = tmp_path / "leoOrb_nrt_2024_131.tar.gz"
+    archive_path.write_bytes(buffer.getvalue())
+    with pytest.warns(Sp3RecordsDroppedWarning, match=name):
+        (fit,) = read_ucar_spire_orbit_file(archive_path, leap_second_kernel)
+    assert len(fit) == 2

@@ -202,7 +202,10 @@ def read_ucar_spire_orbit_file(
                     )
                 if satellite_id is not None and match["satellite_id"] != satellite_id:
                     continue
-                lines = archive.extractfile(member).read().decode("ascii").splitlines()
+                # ASCII, as SP3 requires; another byte shows as U+FFFD, so the parser rejects that line and
+                # names the member, rather than the whole read failing with no name (as io/text_files.py).
+                text = archive.extractfile(member).read().decode("ascii", errors="replace")
+                lines = text.splitlines()
                 fit = read_sp3_lines(lines, member.name, kernel, (record,))
                 fits.append(replace(fit, satellite_id=match["satellite_id"]))
 

@@ -112,3 +112,5 @@ The four components are implemented and reviewed; `ruff format .` and `ruff chec
 - **Downloads (component 3):** a real day downloaded and checked (network test); 2021-05-01, inside UCAR's gap, raised `UcarArchiveMissingError`.
 - **Loading (component 4):** FM169, 2024-05-10: 1,440 epochs, 00:00:26 to 23:59:26 UTC, in 0.52 s. Every satellite that day: 11 satellites in 3.2 s. 22:00–02:00 across midnight into an empty folder: the four archives needed were downloaded, 240 epochs. 2021-05-01: raises by default; with `allow_missing_days`, warns, then reports no orbit at all.
 - **Member names:** every member of archives from 2020, 2021, 2023, 2024 and 2026 matched UCAR's name pattern, was a regular file, matched its archive's day, and had `L99` in its header.
+
+**Review fix (2026-11-26):** an archive member with a non-ASCII byte raised a bare `UnicodeDecodeError`, naming neither the archive nor the member. Members are now decoded with replacement, as `io/text_files.py` does: the parser rejects that one record, and the `Sp3RecordsDroppedWarning` names the member. Test: `test_a_non_ascii_byte_drops_its_record_and_names_the_member`, which fails without the fix.
