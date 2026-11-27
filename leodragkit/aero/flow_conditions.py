@@ -18,7 +18,7 @@
 
 Step plan: ``docs/plans/A4c_flow_conditions.md``.
 
-Read first: ``AeroAtmosphere``, then ``FlowConditions``.
+Read first: ``AeroAtmosphere``, then ``FlowConditions`` and ``flow_conditions``.
 """
 
 from dataclasses import dataclass
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 import scipy.constants
 
-from leodragkit.aero.frames import TIME_SCALES
+from leodragkit.aero.frames import TIME_SCALES, PanelFlowGeometry
 from leodragkit.aero.repeated_warnings import warn_every_time
 
 # The Boltzmann constant, 1.380649e-23 J/K: exact in the SI since 2019 (scipy.constants, CODATA).
@@ -103,6 +103,75 @@ class FlowConditions:
 
     def __len__(self) -> int:
         return len(self.times)
+
+
+def flow_conditions(geometry: PanelFlowGeometry, atmosphere: AeroAtmosphere) -> FlowConditions:
+    """The gas the spacecraft meets at each epoch: speed ratios per species and their mean; mass fractions.
+
+    With V the speed relative to the air (from ``geometry``), T the temperature, and n_j, m_j each species'
+    number density and molecular mass (from ``atmosphere``):
+
+        s_j = V / √(2 k_B T / m_j)        m̄ = Σ n_j m_j / Σ n_j        s̄ = V / √(2 k_B T / m̄)
+        w_j = n_j m_j / Σ n_k m_k
+
+    A species absent at an epoch (n_j = 0) has a speed ratio but a mass fraction of 0, so it adds nothing.
+
+    Parameters
+    ----------
+    geometry
+        The flow on the panels; only its speeds and epochs are used.
+    atmosphere
+        The atmosphere at exactly the geometry's epochs, on the same time scale (nothing is interpolated,
+        D-80).
+
+    Raises
+    ------
+    ValueError
+        If the atmosphere's epochs or time scale differ from the geometry's.
+
+    Example::
+
+        conditions = flow_conditions(geometry, atmosphere)
+        conditions.speed_ratios[0]   # e.g. [7.7, 10.1, 3.8] for O, N2 and He at 1000 K and 7.8 km/s
+    """
+    # 1. The same instants, on the same scale.
+    if atmosphere.time_scale != geometry.time_scale or not np.array_equal(atmosphere.times, geometry.times):
+        raise ValueError(
+            f"The atmosphere ({len(atmosphere)} epochs, {atmosphere.time_scale}) is not on the geometry's "
+            f"epochs ({len(geometry)}, {geometry.time_scale}): evaluate it at those epochs; nothing is "
+            "interpolated."
+        )
+
+    # 2. Each species' speed ratio: (T, 1) speeds and temperatures against (S,) masses give (T, S).
+    speed = geometry.speed_m_per_s[:, np.newaxis]  # (T, 1)
+    temperature = atmosphere.temperature_kelvin[:, np.newaxis]  # (T, 1)
+    masses = atmosphere.species_masses_kg  # (S,)
+    thermal_speed = np.sqrt(2 * BOLTZMANN_CONSTANT_J_PER_K * temperature / masses)  # (T, S)
+    speed_ratios = speed / thermal_speed
+
+    # 3. The mean molecular mass by number, and its speed ratio.
+    densities = atmosphere.number_densities_per_m3  # (T, S)
+    mass_per_volume = densities * masses  # (T, S), kg/m³ by species
+    mean_mass = mass_per_volume.sum(axis=1) / densities.sum(axis=1)  # (T,)
+    mean_speed_ratio = geometry.speed_m_per_s / np.sqrt(
+        2 * BOLTZMANN_CONSTANT_J_PER_K * atmosphere.temperature_kelvin / mean_mass
+    )
+
+    # 4. Mass fractions.
+    mass_fractions = mass_per_volume / mass_per_volume.sum(axis=1, keepdims=True)
+
+    return FlowConditions(
+        times=geometry.times,
+        time_scale=geometry.time_scale,
+        temperature_kelvin=atmosphere.temperature_kelvin,
+        species_names=atmosphere.species_names,
+        speed_ratios=speed_ratios,
+        mean_speed_ratio=mean_speed_ratio,
+        mean_molecular_mass_kg=mean_mass,
+        mass_fractions=mass_fractions,
+        density_model=atmosphere.density_model,
+        composition_model=atmosphere.composition_model,
+    )
 
 
 def _check_aero_atmosphere(atmosphere: AeroAtmosphere) -> None:

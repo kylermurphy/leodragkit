@@ -1,5 +1,7 @@
 # A4: Attitude and the flow on the spacecraft, overview
 
+**Status: complete 2026-11-26.** T-02, I1, I2, A4a, A4b and A4c are done; I3, I4 and I5 were added along the way (merging, authorised downloads, UCAR's orbits).
+
 A4 connects a spacecraft's geometry to the flow: given a `PanelSet`, its attitude over time and the air it moves through, it gives every panel at every epoch what the gas-surface models need (incidence, shear direction, speed ratios). With real Spire data, that first needs time scales, an SP3 reader and an attitude reader, so three short steps come before A4 itself. This overview records what was agreed (D-79 to D-84) and the order; each step gets its own plan in `docs/plans/` (D-51), then one patch per component.
 
 ## The steps and their components
