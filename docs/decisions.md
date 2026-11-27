@@ -354,6 +354,16 @@ Details: `docs/plans/I3_merging.md`.
 
 Details: `docs/plans/I5_ucar_spire_orbits.md`.
 
+**D-91. aero's atmosphere and flow conditions (A4c).** User, 2026-11-04.
+
+1. **Mass density is held separately from composition.** `AeroAtmosphere` holds the density model's mass density and the composition model's temperature and number densities, with both model names; when they differ, building it raises `MixedAtmosphereModelWarning` (D-12). The drag uses the mass density; speed ratios and mass fractions use the composition.
+2. **The mean molecular mass is by number,** m̄ = Σ n m / Σ n.
+3. **NaN number densities are refused,** naming the species and epoch, so a species a model left out is noticed; zero is allowed.
+4. **Anomalous oxygen:** aero takes whatever named species it is given. The workflow (A7) should generally include anomalous oxygen, which counts towards MSIS's total mass density.
+5. **k_B** = 1.380649 × 10⁻²³ J/K, exact in the SI since 2019, from `scipy.constants`.
+
+Details: `docs/plans/A4c_flow_conditions.md`.
+
 ## Licence
 
 **D-32. leodragkit is released under the MIT licence.** User, 2026-10-27. This is compatible with D-28: the aero code is written from the published equations, and ADBSat's GPL-3 code is used only as a test oracle, never copied or translated.
